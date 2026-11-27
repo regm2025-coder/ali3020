@@ -9,9 +9,11 @@ const isNative = () => Capacitor.isNativePlatform();
 const TOKEN_KEY = "miad-fcm-token";
 let nativeReady = false;
 
+// مهم: لا نُرجع كائن الإضافة نفسه من دالة async. Capacitor يعامل أي خاصية (حتى then)
+// كاستدعاء أصلي، فيتعلّق الـ Promise إلى الأبد. نُرجع كائناً عادياً يحمله.
 async function nativePlugin() {
   const mod = await import("@capacitor/push-notifications");
-  return mod.PushNotifications;
+  return { PN: mod.PushNotifications };
 }
 
 async function setupNative(PN) {
@@ -79,7 +81,7 @@ export async function getPushState() {
   if (isNative()) {
     // مهلة صريحة: إن لم يستجب المكوّن الأصلي نعرض السبب بدل إخفاء البطاقة
     const perm = await withTimeout(
-      nativePlugin().then((PN) => PN.checkPermissions()),
+      nativePlugin().then(({ PN }) => PN.checkPermissions()),
       6000,
       "لم يستجب مكوّن الإشعارات في التطبيق",
     );
@@ -96,7 +98,7 @@ export async function getPushState() {
 
 export async function enablePush(userId) {
   if (isNative()) {
-    const PN = await nativePlugin();
+    const { PN } = await nativePlugin();
     let perm = await PN.checkPermissions();
     if (perm.receive !== "granted") perm = await PN.requestPermissions();
     if (perm.receive !== "granted") {
@@ -189,7 +191,7 @@ async function saveSubscription(userId, sub) {
 export async function syncPush(userId) {
   if (isNative()) {
     if (isOptedOut()) return;
-    const PN = await nativePlugin();
+    const { PN } = await nativePlugin();
     const perm = await PN.checkPermissions();
     if (perm.receive !== "granted") return;
     await setupNative(PN);
