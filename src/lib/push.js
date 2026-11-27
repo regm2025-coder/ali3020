@@ -7,7 +7,38 @@ import { supabase } from "./supabase";
 // ---- تطبيق الأندرويد (Capacitor): إشعارات FCM ----
 const isNative = () => Capacitor.isNativePlatform();
 const TOKEN_KEY = "miad-fcm-token";
+const UNAVAILABLE_KEY = "miad-push-unavailable";
 let nativeReady = false;
+const regWaiters = [];
+
+function readFlag(key) {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+function writeFlag(key, on) {
+  try {
+    if (on) localStorage.setItem(key, "1");
+    else localStorage.removeItem(key);
+  } catch {
+    // لا شيء
+  }
+}
+// ينتظر نتيجة التسجيل: نجاح (registration) أو فشل (registrationError)
+function waitForRegistration(ms) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve({ timeout: true }), ms);
+    regWaiters.push((result) => {
+      clearTimeout(t);
+      resolve(result);
+    });
+  });
+}
+function notifyWaiters(result) {
+  while (regWaiters.length) regWaiters.shift()(result);
+}
 
 // مهم: لا نُرجع كائن الإضافة نفسه من دالة async. Capacitor يعامل أي خاصية (حتى then)
 // كاستدعاء أصلي، فيتعلّق الـ Promise إلى الأبد. نُرجع كائناً عادياً يحمله.
@@ -26,12 +57,17 @@ async function setupNative(PN) {
     } catch {
       // التخزين غير متاح: لا مشكلة
     }
+    writeFlag(UNAVAILABLE_KEY, false);
     await supabase.rpc("register_device_token", {
       p_token: token.value,
       p_platform: "android",
     });
+    notifyWaiters({ ok: true });
   });
-  await PN.addListener("registrationError", () => {});
+  // يفشل على الأجهزة بلا خدمات Google (مثل هواتف Huawei الحديثة)
+  await PN.addListener("registrationError", (err) => {
+    notifyWaiters({ error: err });
+  });
   // الضغط على الإشعار يفتح الصفحة المطلوبة (اجتماع أو مهام)
   await PN.addListener("pushNotificationActionPerformed", (action) => {
     const url = action?.notification?.data?.url;
@@ -80,6 +116,7 @@ function withTimeout(promise, ms, message) {
 export async function getPushState() {
   if (isNative()) {
     // مهلة صريحة: إن لم يستجب المكوّن الأصلي نعرض السبب بدل إخفاء البطاقة
+    if (readFlag(UNAVAILABLE_KEY)) return "unavailable";
     const perm = await withTimeout(
       nativePlugin().then(({ PN }) => PN.checkPermissions()),
       6000,
@@ -106,7 +143,14 @@ export async function enablePush(userId) {
     }
     setOptOut(false);
     await setupNative(PN);
+    const waiting = waitForRegistration(12000);
     await PN.register();
+    const result = await waiting;
+    if (result.error) {
+      writeFlag(UNAVAILABLE_KEY, true);
+      throw new Error("هذا الجهاز لا يدعم الإشعارات (لا توجد خدمات Google).");
+    }
+    if (result.timeout) throw new Error("تعذر تسجيل الجهاز للإشعارات. تحقق من الاتصال وحاول مرة أخرى.");
     return;
   }
   if (!pushSupported()) throw new Error("المتصفح لا يدعم الإشعارات.");
@@ -190,7 +234,7 @@ async function saveSubscription(userId, sub) {
 // ونعيد الاشتراك بصمت إذا ضاع (انتهاء الاشتراك، حذف بيانات الموقع، تحديث المتصفح...)
 export async function syncPush(userId) {
   if (isNative()) {
-    if (isOptedOut()) return;
+    if (isOptedOut() || readFlag(UNAVAILABLE_KEY)) return;
     const { PN } = await nativePlugin();
     const perm = await PN.checkPermissions();
     if (perm.receive !== "granted") return;
