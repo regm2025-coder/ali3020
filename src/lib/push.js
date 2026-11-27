@@ -68,10 +68,21 @@ async function registerWorker() {
 }
 
 // "unsupported" | "denied" | "subscribed" | "off"
+function withTimeout(promise, ms, message) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms)),
+  ]);
+}
+
 export async function getPushState() {
   if (isNative()) {
-    const PN = await nativePlugin();
-    const perm = await PN.checkPermissions();
+    // مهلة صريحة: إن لم يستجب المكوّن الأصلي نعرض السبب بدل إخفاء البطاقة
+    const perm = await withTimeout(
+      nativePlugin().then((PN) => PN.checkPermissions()),
+      6000,
+      "لم يستجب مكوّن الإشعارات في التطبيق",
+    );
     if (perm.receive === "denied") return "denied";
     return perm.receive === "granted" && !isOptedOut() ? "subscribed" : "off";
   }
