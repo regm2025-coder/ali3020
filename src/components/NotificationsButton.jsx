@@ -3,6 +3,7 @@ import { Bell } from "lucide-react";
 import { getPushState, enablePush, disablePush, setOptOut } from "../lib/push";
 
 const STATE_TEXT = {
+  loading: "جارٍ التحقق من حالة الإشعارات…",
   unsupported: "غير مدعومة في هذا المتصفح. على الآيفون ثبّت التطبيق أولاً.",
   denied: "محجوبة. فعّلها من إعدادات الجهاز أو المتصفح لهذا التطبيق.",
   off: "فعّلها لتصلك تذكيرات المهام والاجتماعات.",
@@ -17,7 +18,10 @@ export default function NotificationsButton({ userId }) {
   useEffect(() => {
     getPushState()
       .then(setState)
-      .catch(() => setState("unsupported"));
+      .catch((err) => {
+        setError("تعذر قراءة حالة الإشعارات: " + (err?.message || String(err)));
+        setState("unsupported");
+      });
   }, []);
 
   async function handleEnable() {
@@ -47,8 +51,6 @@ export default function NotificationsButton({ userId }) {
       setBusy(false);
     }
   }
-
-  if (state === "loading") return null;
 
   return (
     <div className="row-wrap">
